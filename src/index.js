@@ -13,14 +13,14 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "POST" && url.pathname === "/run") {
-      const expected = env.TRIGGER_TOKEN;
-      if (!expected || request.headers.get("X-Trigger-Token") !== expected) {
+      const expected = env.CRON_SECRET;
+      if (!expected || request.headers.get("X-Cron-Token") !== expected) {
         return json({ error: "unauthorized" }, 401);
       }
       return json(await ensureComputers(env));
     }
 
-    return json({ ok: true, worker: "hoody-create", cron: "0 * * * *" });
+    return json({ ok: true, worker: "hoody-create", scheduledBy: "worker-cron" });
   },
 };
 

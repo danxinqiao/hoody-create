@@ -2,11 +2,10 @@ name = "hoody-create"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
-# Cron 触发：每小时第 0 分钟（UTC；北京时间为 UTC+8，整点小时不变）
-[triggers]
-crons = ["0 * * * *"]
+# 定时触发由 worker-cron 的 "0 * * * *" 调用本 Worker 的 /run。
+# 本账号免费档 5 条 cron 已被 worker-cron 用满，这里不再声明 [triggers]，
+# 否则 wrangler deploy 会因 cron 超限失败。
 
-# 非敏感配置放这里；HOODY_TOKEN / HOODY_PROJECT_ID 用 wrangler secret 配置
 [vars]
 # 目标台数，免费档上限为 3
 HOODY_MAX_COMPUTERS = "3"

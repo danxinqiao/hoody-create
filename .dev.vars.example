@@ -1,2 +1,3 @@
 HOODY_PROJECT_ID=your-project-id
 HOODY_TOKEN=your-token
+CRON_SECRET=local-test-token
