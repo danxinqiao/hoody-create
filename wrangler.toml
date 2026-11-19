@@ -1,0 +1,18 @@
+name = "hoody-create"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Cron 触发：每小时第 0 分钟（UTC；北京时间为 UTC+8，整点小时不变）
+[triggers]
+crons = ["0 * * * *"]
+
+# 非敏感配置放这里；HOODY_TOKEN / HOODY_PROJECT_ID 用 wrangler secret 配置
+[vars]
+# 目标台数，免费档上限为 3
+HOODY_MAX_COMPUTERS = "3"
+# HOODY_IMAGE = "debian/13"
+# 可选：指定服务器；不填则自动从 /rentals 取 active 的 server_id
+# HOODY_SERVER_ID = ""
+
+[observability]
+enabled = true
