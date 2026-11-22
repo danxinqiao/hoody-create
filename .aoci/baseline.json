@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "created_at": "2026-11-20T14:49:44Z",
+  "updated_at": "2026-11-22T12:05:17Z",
+  "files": {
+    ".dev.vars.example": {
+      "role": "index",
+      "sha256": "40978747342ee49bd304dcfe633e7a1e1c96bbb0b2da47855a976cb1c48e7c61",
+      "size": 85,
+      "normalized_sha256": "40978747342ee49bd304dcfe633e7a1e1c96bbb0b2da47855a976cb1c48e7c61"
+    },
+    ".gitattributes": {
+      "role": "index",
+      "sha256": "21fa16a2122e2b0360b47502c577428b645437e08e9e87ffba661f84853cb476",
+      "size": 291,
+      "normalized_sha256": "21fa16a2122e2b0360b47502c577428b645437e08e9e87ffba661f84853cb476"
+    },
+    ".gitignore": {
+      "role": "index",
+      "sha256": "7451ffacbdb9b4f33e8f909df9206f14e3e61084236dd8727adbde493c6da23b",
+      "size": 264,
+      "normalized_sha256": "7451ffacbdb9b4f33e8f909df9206f14e3e61084236dd8727adbde493c6da23b"
+    },
+    ".wrangler/dry-run/index.js.map": {
+      "role": "observe",
+      "sha256": "26ef973cf7ebd495982c4f275f08cab0cc7c0d2ba0026aeda558c72a5c273187",
+      "size": 10384,
+      "normalized_sha256": "26ef973cf7ebd495982c4f275f08cab0cc7c0d2ba0026aeda558c72a5c273187"
+    },
+    "AGENTS.md": {
+      "role": "index",
+      "sha256": "dc63921120c07310b350d85dd1af5ec0a998c255aebb713517bc5a06f9978361",
+      "size": 16706,
+      "normalized_sha256": "dc63921120c07310b350d85dd1af5ec0a998c255aebb713517bc5a06f9978361"
+    },
+    "README.md": {
+      "role": "index",
+      "sha256": "1e1a26d0f522bc4f74a9dcc87d4e9b321649abe15ecb4f707cd7e0b93f995aee",
+      "size": 4936,
+      "normalized_sha256": "1e1a26d0f522bc4f74a9dcc87d4e9b321649abe15ecb4f707cd7e0b93f995aee"
+    },
+    "aoci.code.txt": {
+      "role": "index",
+      "sha256": "87b54c697f44ab8c2bb26a0ed089e70220b7cdec169c7a6b76d6fa3d5e9cb7d8",
+      "size": 3509,
+      "normalized_sha256": "87b54c697f44ab8c2bb26a0ed089e70220b7cdec169c7a6b76d6fa3d5e9cb7d8"
+    },
+    "aoci.meta.txt": {
+      "role": "index",
+      "sha256": "4e847b2679814f2d38ff8f9c44b03e026619f84d724be83634539eb369fe0199",
+      "size": 2534,
+      "normalized_sha256": "4e847b2679814f2d38ff8f9c44b03e026619f84d724be83634539eb369fe0199"
+    },
+    "aoci.txt": {
+      "role": "index",
+      "sha256": "6e961693fac3dee55f500bbc1f34da5dc79e2c1945f897b12e070873580352b8",
+      "size": 301,
+      "normalized_sha256": "6e961693fac3dee55f500bbc1f34da5dc79e2c1945f897b12e070873580352b8"
+    },
+    "package-lock.json": {
+      "role": "observe",
+      "sha256": "6a07403c16b6fdaaa1fdaf0a0ca63830e9efeb6289546d6e7d2f296d195cb1b7",
+      "size": 68991,
+      "normalized_sha256": "6a07403c16b6fdaaa1fdaf0a0ca63830e9efeb6289546d6e7d2f296d195cb1b7"
+    },
+    "package.json": {
+      "role": "index",
+      "sha256": "8b82de0cd9738baae590f853da0fddb603f848b44cbf791a3cf76efe4f0ea4c6",
+      "size": 294,
+      "normalized_sha256": "8b82de0cd9738baae590f853da0fddb603f848b44cbf791a3cf76efe4f0ea4c6"
+    },
+    "src/auth.js": {
+      "role": "index",
+      "sha256": "f626cd206b640fc60772d2266143a47e94e2f15098b506ad4f85af480f42c51f",
+      "size": 1209,
+      "normalized_sha256": "f626cd206b640fc60772d2266143a47e94e2f15098b506ad4f85af480f42c51f"
+    },
+    "src/config.js": {
+      "role": "index",
+      "sha256": "9edd9fbeacfcf8645139b76d0d000523541cf3d843f55079e36244b7b24365e3",
+      "size": 592,
+      "normalized_sha256": "9edd9fbeacfcf8645139b76d0d000523541cf3d843f55079e36244b7b24365e3"
+    },
+    "src/index.js": {
+      "role": "index",
+      "sha256": "d414bc503e0ebda20f55999881d2f5767b7f27364ce9e3f7cce860699ff1abfd",
+      "size": 6170,
+      "normalized_sha256": "d414bc503e0ebda20f55999881d2f5767b7f27364ce9e3f7cce860699ff1abfd"
+    },
+    "test/worker.test.mjs": {
+      "role": "index",
+      "sha256": "0c7208d57b0089cb5d3fd4598521726b85500639b5cd80676bc834d8f418d70e",
+      "size": 4081,
+      "normalized_sha256": "0c7208d57b0089cb5d3fd4598521726b85500639b5cd80676bc834d8f418d70e"
+    },
+    "tsconfig.json": {
+      "role": "index",
+      "sha256": "16e52a78eb073846fcb162a504c1541fde3a7e21b9ce07f98131a1809d5b5dfb",
+      "size": 255,
+      "normalized_sha256": "16e52a78eb073846fcb162a504c1541fde3a7e21b9ce07f98131a1809d5b5dfb"
+    },
+    "wrangler.toml": {
+      "role": "index",
+      "sha256": "12fbfc84e2554f0fe88b29de853b0e64993f410804a8952c8f8cf020975abc7a",
+      "size": 822,
+      "normalized_sha256": "12fbfc84e2554f0fe88b29de853b0e64993f410804a8952c8f8cf020975abc7a"
+    }
+  },
+  "managed_scope": {
+    "version": "managed-scope-baseline/v1",
+    "policy_identity": "e0f548d87fe5462c412a1c54409871a60ddf2ae5c30609258ff8739fdfcc8e76",
+    "observe_change_policy": "review_required",
+    "budget_policy_identity": "15e9b37a6c57e9bf03c9df3d0d049eb5b9a7f5540f9d34960408114e2538a32d",
+    "budget_policy": {
+      "version": "cognition-budget-policy/v1",
+      "mode": "enforce",
+      "whole_index": {
+        "target_tokens": 200000,
+        "warning_tokens": 300000,
+        "max_tokens": 400000
+      },
+      "r": [
+        {
+          "min_c": 1,
+          "max_c": 4,
+          "target_tokens": 25,
+          "max_tokens": 50
+        },
+        {
+          "min_c": 5,
+          "max_c": 7,
+          "target_tokens": 45,
+          "max_tokens": 90
+        },
+        {
+          "min_c": 8,
+          "max_c": 8,
+          "target_tokens": 70,
+          "max_tokens": 140
+        },
+        {
+          "min_c": 9,
+          "max_c": 9,
+          "target_tokens": 90,
+          "max_tokens": 180
+        }
+      ],
+      "s": [
+        {
+          "min_c": 1,
+          "max_c": 4,
+          "target_tokens": 20,
+          "max_tokens": 40
+        },
+        {
+          "min_c": 5,
+          "max_c": 7,
+          "target_tokens": 40,
+          "max_tokens": 80
+        },
+        {
+          "min_c": 8,
+          "max_c": 8,
+          "target_tokens": 70,
+          "max_tokens": 140
+        },
+        {
+          "min_c": 9,
+          "max_c": 9,
+          "target_tokens": 100,
+          "max_tokens": 200
+        }
+      ]
+    },
+    "apply_authorization_mode": "auto"
+  }
+}

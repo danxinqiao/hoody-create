@@ -1,3 +1,19 @@
 node_modules/
 .wrangler/
 .dev.vars
+dist/
+*.log
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+
+# Local env files (keep the example)
+.env
+.env.*
+!.env.example
+
+# AOCI agent host integration (machine-bound; do not commit)
+opencode.json
+opencode.json.backup.*

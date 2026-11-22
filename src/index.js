@@ -1,23 +1,39 @@
+import { verifyRequestSignature } from "./auth.js";
+import { loadConfig } from "./config.js";
+
 const API_BASE = "https://api.hoody.com/api/v1";
 const MAX_ATTEMPTS = 3;
 const RETRYABLE_STATUS = new Set([429, 503]);
 const DEFAULT_IMAGE = "debian/13";
 const DEFAULT_LIMIT = 3;
 
+const CONFIG_FALLBACKS = {
+  HOODY_PROJECT_ID: "",
+  HOODY_TOKEN: "",
+  HOODY_MAX_COMPUTERS: String(DEFAULT_LIMIT),
+  HOODY_IMAGE: DEFAULT_IMAGE,
+  HOODY_SERVER_ID: "",
+  CRON_SECRET: "",
+  WX_REPLY_URL: "https://wx.gyegt614.top",
+};
+
 export default {
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(ensureComputers(env));
+    const cfg = await loadConfig(env, CONFIG_FALLBACKS);
+    ctx.waitUntil(ensureComputers(cfg));
   },
 
   async fetch(request, env) {
+    const cfg = await loadConfig(env, CONFIG_FALLBACKS);
     const url = new URL(request.url);
 
     if (request.method === "POST" && url.pathname === "/run") {
-      const expected = env.CRON_SECRET;
-      if (!expected || request.headers.get("X-Cron-Token") !== expected) {
+      const signed = await verifyRequestSignature(request, cfg);
+      const legacy = Boolean(cfg.CRON_SECRET) && request.headers.get("X-Cron-Token") === cfg.CRON_SECRET;
+      if (!signed && !legacy) {
         return json({ error: "unauthorized" }, 401);
       }
-      return json(await ensureComputers(env));
+      return json(await ensureComputers(cfg));
     }
 
     return json({ ok: true, worker: "hoody-create", scheduledBy: "worker-cron" });

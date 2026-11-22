@@ -7,11 +7,22 @@ compatibility_date = "2026-11-01"
 # 否则 wrangler deploy 会因 cron 超限失败。
 
 [vars]
+# 以下变量已迁到 Flagship，保留原配置仅作注释
 # 目标台数，免费档上限为 3
-HOODY_MAX_COMPUTERS = "3"
+# HOODY_MAX_COMPUTERS = "3"
 # HOODY_IMAGE = "debian/13"
 # 可选：指定服务器；不填则自动从 /rentals 取 active 的 server_id
 # HOODY_SERVER_ID = ""
+# WX_REPLY_URL = "https://wx.gyegt614.top"
+
+[[flagship]]
+binding = "TEST_FLAGS"
+app_id = "6923e3f6-6566-4196-80c4-8715adcdb461"
+
+# 内部签名服务：不走公网
+[[services]]
+binding = "WX_REPLY"
+service = "wx-reply"
 
 [observability]
 enabled = true
