@@ -29,8 +29,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/run") {
       const signed = await verifyRequestSignature(request, cfg);
-      const legacy = Boolean(cfg.CRON_SECRET) && request.headers.get("X-Cron-Token") === cfg.CRON_SECRET;
-      if (!signed && !legacy) {
+      if (!signed) {
         return json({ error: "unauthorized" }, 401);
       }
       return json(await ensureComputers(cfg));

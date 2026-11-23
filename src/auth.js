@@ -8,7 +8,7 @@ async function callReply(env, path, init) {
 }
 
 /**
- * 把请求携带的毫秒时间戳和签名交给 wx-reply 校验。
+ * 只接受 wx-reply 签名：把请求携带的毫秒时间戳和签名交给 /verify 校验。
  * 优先走内部 service binding，未绑定时回退到公开 URL。
  */
 export async function verifyRequestSignature(request, env) {

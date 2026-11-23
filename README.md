@@ -2,7 +2,7 @@
 
 Cloudflare Worker：检查账号里已有的 computer 数量，不足 3 台时补齐到 3 台（免费档上限）。
 
-**定时由 `worker-cron` 的 `0 * * * *` 调用本 Worker 的 `POST /run`**。本账号免费档只有 5 条 cron，`worker-cron` 已用满，所以 `hoody-create` 自己不再声明 `[triggers]`。
+**定时由 `worker-cron` 的 `0 * * * *` 调用本 Worker 的 `POST /run`**；本 Worker 自己不再声明 `[triggers]`，避免占用 cron 名额。
 
 - 先 `GET /api/v1/computers` 统计现有台数（账号维度，排除 `deleted`）
 - 已达到 `HOODY_MAX_COMPUTERS`（默认 3）→ 直接退出
@@ -11,7 +11,7 @@ Cloudflare Worker：检查账号里已有的 computer 数量，不足 3 台时�
 - `429` / `503`（No room）：单台最多重试 3 次，指数退避（优先用 `Retry-After`）
 - 其他状态（`401` / `400` 等）：记录日志后停止，不重试
 - 查询现有台数或服务器失败时跳过本次，避免误建
-- 手动触发：`POST /run` + `X-Cron-Token`（复用 `CRON_SECRET`）
+- 手动触发：`POST /run` + wx-reply 签名（`X-Sign-Timestamp` / `X-Signature`）
 - 日志统一带 `[hoody]` 前缀，用 `wrangler tail` 查看
 
 ## 目录
@@ -88,7 +88,7 @@ cd /d F:\code\worker-cron
 npx wrangler deploy
 ```
 
-`worker-cron` 已有 `CRON_SECRET`，`hoody.ts` 直接复用它；`HOODY_CREATE_URL` 已在 `wrangler.toml` 里配好（`https://hoody-create.xinqiao.workers.dev`）。
+`worker-cron` 已有 `CRON_SECRET`，`hoody.ts` 直接复用它；`HOODY_CREATE` service binding 已在 `wrangler.toml` 里指向本 Worker。
 
 ## 测试
 
@@ -104,7 +104,7 @@ npm test
 ### 2. 线上手动触发（会真的建机器）
 
 ```bat
-curl -X POST https://hoody-create.xinqiao.workers.dev/run -H "X-Cron-Token: <CRON_SECRET>"
+node -e "const c=require('crypto');const t=Date.now().toString();const s=c.createHash('md5').update(t+process.env.CRON_SECRET).digest('hex');fetch('https://hoody-create.xinqiao.workers.dev/run',{method:'POST',headers:{'X-Sign-Timestamp':t,'X-Signature':s}}).then(r=>r.text()).then(console.log)"
 ```
 
 没有 active 服务器时返回 `{"error":"server-unavailable",...}`；有服务器时返回类似 `{"current":1,"limit":3,"serverId":"...","created":2}`。
@@ -119,7 +119,7 @@ npx wrangler tail
 整点后应看到 `[cron] hoody /run -> ...`。也可以先手动跑一次确认链路：
 
 ```bat
-curl -X POST https://hoody-create.xinqiao.workers.dev/run -H "X-Cron-Token: <CRON_SECRET>"
+node -e "const c=require('crypto');const t=Date.now().toString();const s=c.createHash('md5').update(t+process.env.CRON_SECRET).digest('hex');fetch('https://hoody-create.xinqiao.workers.dev/run',{method:'POST',headers:{'X-Sign-Timestamp':t,'X-Signature':s}}).then(r=>r.text()).then(console.log)"
 ```
 
 ### 4. 本地联调（可选）
