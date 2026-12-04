@@ -2,18 +2,8 @@ name = "hoody-create"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
-# 定时触发由 worker-cron 的 "0 * * * *" 调用本 Worker 的 /run。
-# 本账号免费档 5 条 cron 已被 worker-cron 用满，这里不再声明 [triggers]，
-# 否则 wrangler deploy 会因 cron 超限失败。
-
-[vars]
-# 以下变量已迁到 Flagship，保留原配置仅作注释
-# 目标台数，免费档上限为 3
-# HOODY_MAX_COMPUTERS = "3"
-# HOODY_IMAGE = "debian/13"
-# 可选：指定服务器；不填则自动从 /rentals 取 active 的 server_id
-# HOODY_SERVER_ID = ""
-# WX_REPLY_URL = "https://wx.gyegt614.top"
+# 15 分钟定时器由 worker-cron 的 "*/15 * * * *" 调用本 Worker 的 POST /instabox/tick。
+# 本账号免费档 cron 名额已被 worker-cron 用满，这里不再声明 [triggers]。
 
 [[flagship]]
 binding = "TEST_FLAGS"
@@ -23,6 +13,11 @@ app_id = "6923e3f6-6566-4196-80c4-8715adcdb461"
 [[services]]
 binding = "WX_REPLY"
 service = "wx-reply"
+
+# 只保存 Instabox 通知判定所需的最小状态
+[[kv_namespaces]]
+binding = "xinqiao"
+id = "bc591eab842046308910f63e80620d3e"
 
 [observability]
 enabled = true

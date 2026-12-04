@@ -1,13 +1,13 @@
 {
   "version": 1,
   "created_at": "2026-11-20T14:49:44Z",
-  "updated_at": "2026-11-23T09:30:02Z",
+  "updated_at": "2026-12-04T03:09:30Z",
   "files": {
     ".dev.vars.example": {
       "role": "index",
-      "sha256": "40978747342ee49bd304dcfe633e7a1e1c96bbb0b2da47855a976cb1c48e7c61",
-      "size": 85,
-      "normalized_sha256": "40978747342ee49bd304dcfe633e7a1e1c96bbb0b2da47855a976cb1c48e7c61"
+      "sha256": "5e0a3ade806df85e27141af5db1cc32ee05170e4c1698c7b64b0bdffebcd939c",
+      "size": 106,
+      "normalized_sha256": "5e0a3ade806df85e27141af5db1cc32ee05170e4c1698c7b64b0bdffebcd939c"
     },
     ".gitattributes": {
       "role": "index",
@@ -35,15 +35,15 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "1c700fe47d3b3cc776850557ed188eba53d2810c346fc23943c74dbd68b55394",
-      "size": 5285,
-      "normalized_sha256": "1c700fe47d3b3cc776850557ed188eba53d2810c346fc23943c74dbd68b55394"
+      "sha256": "fe1bc7958882735d3ece85971ddeda75ea4081d9f6a32766b459a12dcb52986f",
+      "size": 5406,
+      "normalized_sha256": "fe1bc7958882735d3ece85971ddeda75ea4081d9f6a32766b459a12dcb52986f"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "bfe682a7a7e2588b15ca99ccc68bb3d275bcabbd16e59a67698b67f20dd7aeb4",
-      "size": 3622,
-      "normalized_sha256": "bfe682a7a7e2588b15ca99ccc68bb3d275bcabbd16e59a67698b67f20dd7aeb4"
+      "sha256": "07be2849f24812b98e7fb43ad2d92cda47688a3afdf71c323cdabed2edc10778",
+      "size": 4167,
+      "normalized_sha256": "07be2849f24812b98e7fb43ad2d92cda47688a3afdf71c323cdabed2edc10778"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -65,15 +65,15 @@
     },
     "package.json": {
       "role": "index",
-      "sha256": "8b82de0cd9738baae590f853da0fddb603f848b44cbf791a3cf76efe4f0ea4c6",
-      "size": 294,
-      "normalized_sha256": "8b82de0cd9738baae590f853da0fddb603f848b44cbf791a3cf76efe4f0ea4c6"
+      "sha256": "47d0e6e0e90f76d7669197c9dcb24c2e254e3ea0dacf0ed3df7118c11ace076e",
+      "size": 279,
+      "normalized_sha256": "47d0e6e0e90f76d7669197c9dcb24c2e254e3ea0dacf0ed3df7118c11ace076e"
     },
     "src/auth.js": {
       "role": "index",
-      "sha256": "1decf6dcada496d635d1d19b161a43ad75445c36afb84bd18b705fad91ea42d7",
-      "size": 1236,
-      "normalized_sha256": "1decf6dcada496d635d1d19b161a43ad75445c36afb84bd18b705fad91ea42d7"
+      "sha256": "955a7b6414000f7faaf1173b1293779928709815edd9e1dbecca899073543172",
+      "size": 3355,
+      "normalized_sha256": "955a7b6414000f7faaf1173b1293779928709815edd9e1dbecca899073543172"
     },
     "src/config.js": {
       "role": "index",
@@ -83,9 +83,21 @@
     },
     "src/index.js": {
       "role": "index",
-      "sha256": "58531d47e3552e7fa965da8063005ac046551236da71609f99089a20d465b875",
-      "size": 6053,
-      "normalized_sha256": "58531d47e3552e7fa965da8063005ac046551236da71609f99089a20d465b875"
+      "sha256": "f4bf316a4da690d96d629711e08ce60854188e06db5bf1401f3bbaa7c0f9e94b",
+      "size": 958,
+      "normalized_sha256": "f4bf316a4da690d96d629711e08ce60854188e06db5bf1401f3bbaa7c0f9e94b"
+    },
+    "src/instabox.js": {
+      "role": "index",
+      "sha256": "c417ce9a56c3ba2eeed01ef19796ef9309a8edf47abf9bc23b6f7c78b6a26b64",
+      "size": 13654,
+      "normalized_sha256": "c417ce9a56c3ba2eeed01ef19796ef9309a8edf47abf9bc23b6f7c78b6a26b64"
+    },
+    "test/instabox.test.mjs": {
+      "role": "index",
+      "sha256": "4d18ca1c22fe8ae0a1218707378200fd0ba8edca5120e660ee1574c5dbad5d7b",
+      "size": 17332,
+      "normalized_sha256": "4d18ca1c22fe8ae0a1218707378200fd0ba8edca5120e660ee1574c5dbad5d7b"
     },
     "test/worker.test.mjs": {
       "role": "index",
@@ -101,9 +113,9 @@
     },
     "wrangler.toml": {
       "role": "index",
-      "sha256": "12fbfc84e2554f0fe88b29de853b0e64993f410804a8952c8f8cf020975abc7a",
-      "size": 822,
-      "normalized_sha256": "12fbfc84e2554f0fe88b29de853b0e64993f410804a8952c8f8cf020975abc7a"
+      "sha256": "697538460be4248e5570d544f4279bdfb29b1b257087381b1d0118aa1b2d46bf",
+      "size": 614,
+      "normalized_sha256": "697538460be4248e5570d544f4279bdfb29b1b257087381b1d0118aa1b2d46bf"
     }
   },
   "managed_scope": {

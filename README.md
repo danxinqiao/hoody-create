@@ -1,145 +1,170 @@
 # hoody-create
 
-Cloudflare Worker：检查账号里已有的 computer 数量，不足 3 台时补齐到 3 台（免费档上限）。
+Cloudflare Worker：每 15 分钟观测一台 Instabox 机器，在临近单次运行上限时备份快照，并在“运行 ↔ 强制挂起”之间发送通知。
 
-**定时由 `worker-cron` 的 `0 * * * *` 调用本 Worker 的 `POST /run`**；本 Worker 自己不再声明 `[triggers]`，避免占用 cron 名额。
+> Worker 名称仍是 `hoody-create`，但原来的 Hoody 创建虚拟机逻辑已经删除。
 
-- 先 `GET /api/v1/computers` 统计现有台数（账号维度，排除 `deleted`）
-- 已达到 `HOODY_MAX_COMPUTERS`（默认 3）→ 直接退出
-- 再 `GET /api/v1/rentals` 找 `status=active` 的 `server_id`（也可用 `HOODY_SERVER_ID` 指定）
-- 逐台 `POST /projects/{id}/computers`，body 为 `{ server_id, computer_image }`；成功一台再建下一台，单台失败即停止本次
-- `429` / `503`（No room）：单台最多重试 3 次，指数退避（优先用 `Retry-After`）
-- 其他状态（`401` / `400` 等）：记录日志后停止，不重试
-- 查询现有台数或服务器失败时跳过本次，避免误建
-- 手动触发：`POST /run` + wx-reply 签名（`X-Sign-Timestamp` / `X-Signature`）
-- 日志统一带 `[hoody]` 前缀，用 `wrangler tail` 查看
+## 行为
 
-## 目录
+`POST /instabox/tick` 每次执行：
 
+1. 读取 Instabox 机器状态。
+2. `running` 且距离本次运行上限不足 60 分钟时，尝试创建 `ka-*` 快照。
+3. 检测强制挂起/恢复，通过 wx-push 发送通知。
+4. 在 Cloudflare KV 中记录通知判定所需的最小状态。
+
+明确不做：
+
+- 不续租 activity lease。
+- 不做 drain。
+- 不唤醒空闲暂停的机器。
+- 不启动、恢复、暂停或停止机器。
+- 机器空闲暂停后，等外部调用自行唤醒。
+
+## 认证
+
+`POST /instabox/tick` 复用原有 wx-reply 签名校验：
+
+- `X-Sign-Timestamp`
+- `X-Signature`
+
+校验不通过返回 `401`。内部调用优先走 `WX_REPLY` service binding，未绑定时回退 `WX_REPLY_URL`。
+
+## 快照规则
+
+- 只管理 `ka-*` 快照。
+- 最多保留 5 份。
+- 达到 5 份时，先删除最旧的第一份，再创建新快照；删除失败则不创建，避免超过 5 份。
+- 不足 5 份（包括 0 份）时不删除，直接创建。
+- 同一轮运行（`runStartedAt`）只拍一次；通过快照列表的 `createdAt` 判断，不需要额外 KV 字段。
+- 快照名为 `ka-YYYYMMDD-HHmm-<machine后缀>`，使用 `Asia/Shanghai` 时区。
+- 距离上限 60 分钟开始尝试，运行不足 60 分钟不拍。
+- 创建返回 409 重名视为成功；429/配额类 409 会删最旧后重试一次。
+
+快照必须在强制挂起前完成，因此采用“提前 60 分钟尝试”，而不是等运行到 8 小时再拍。
+
+## 通知
+
+通知通过内部 `WX_REPLY` service binding 发送，不使用公网 URL：
+
+1. `POST https://wx-reply/sign`，Header `X-Cron-Token: CRON_SECRET`，获取 `{ timestamp, signature }`。
+2. `POST https://wx-reply/wx-push`，带 `X-Sign-Timestamp` / `X-Signature`。
+3. Body：`{ "title": "instabox机器状态", "content": "..." }`。
+
+content：
+
+- 运行 → 强制挂起：`运行中 → 强制挂起（原因：达到上限，冷却至 12-04 12:30）`
+- 强制挂起 → 运行：`强制挂起 → 运行中（本次开始：12-04 10:00）`
+
+时间统一为北京时间 `MM-DD HH:mm`。签名或推送失败只记录日志，不重试，不影响 tick。
+
+事件：
+
+- `instabox.forced_suspend`：观测到新的 `cooldownUntil`。
+- `instabox.resumed`：上次是强制挂起，本次机器已 `running`。
+
+判定使用两个 KV 值：
+
+```text
+lastCooldownUntil
+pendingResume
 ```
-hoody-create/
-├─ wrangler.toml          # Worker 名称 / 入口 / 目标台数（无 cron）
-├─ package.json           # wrangler 依赖与脚本
-├─ src/index.js           # 补齐创建逻辑 + 健康检查 + 手动触发
-├─ test/worker.test.mjs   # 不访问真实 API 的自动化测试
-├─ .dev.vars.example      # 本地调试变量示例
-└─ .gitignore
+
+- 首次观测只建立基线，不补发当前冷却通知。
+- 同一次冷却不重复通知。
+- 冷却结束但机器仍暂停时不通知，也不唤醒。
+- 外部调用唤醒后，下一轮检测到 `pendingResume && running` 才发恢复通知。
+- 5–20 分钟的短冷却如果完全落在两次 tick 之间，轮询可能看不到；需要更精确时可后续接 Instabox webhook。
+
+## 配置
+
+通过 Flagship 读取：
+
+| Key | 说明 |
+|---|---|
+| `INSTABOX_API_KEY` | Instabox API Key |
+| `INSTABOX_MACHINE_ID` | 单台机器 ID |
+| `CRON_SECRET` | 申请签名和推送时使用 |
+| `WX_REPLY_URL` | 仅用于入站 `/verify` 的 URL 兜底；通知只走 `WX_REPLY` binding |
+
+以下常量写死在 `src/instabox.js`：
+
+| 常量 | 值 |
+|---|---|
+| `API_BASE` | `https://api.instabox.sh` |
+| `SNAPSHOT_ENABLED` | `true` |
+| `SNAPSHOT_MAX` | `5` |
+| `SNAP_AHEAD_MS` | 60 分钟 |
+| `SNAP_MIN_ELAPSED_MS` | 60 分钟 |
+| `TIME_ZONE` | `Asia/Shanghai` |
+
+## KV
+
+```toml
+[[kv_namespaces]]
+binding = "xinqiao"
+id = "bc591eab842046308910f63e80620d3e"
 ```
 
-## 配置项从哪来
+Key 为 `instabox:state:<machineId>`，value 只有：
 
-### HOODY_PROJECT_ID
+```json
+{
+  "lastCooldownUntil": "2026-12-04T09:00:00.000Z",
+  "pendingResume": true
+}
+```
 
-computer 必须挂在某个 project 下，创建地址是 `/api/v1/projects/{PROJECT_ID}/computers`。用默认项目的 ID（`is_default: true`）即可。
+日志只输出到 `console.log` / `console.error`，不写入 KV。
 
-获取方式（任选其一）：
+## 定时调用
 
-1. 直接列出项目（即使还没有 computer 也能用）：
+本 Worker 不声明 `[triggers]`，避免占用免费 cron 名额。由 `worker-cron` 的 `*/15 * * * *` 调用：
 
-   ```bat
-   curl "https://api.hoody.com/api/v1/projects/" -H "Authorization: Bearer %HOODY_TOKEN%"
-   ```
+```text
+POST /instabox/tick
+```
 
-   返回 `data.projects[]`，取 `is_default: true` 的那条的 `id`。
-
-2. 反查已有 computer（注册会送一台，可能还在后台创建）：
-
-   ```bat
-   curl "https://api.hoody.com/api/v1/computers" -H "Authorization: Bearer %HOODY_TOKEN%"
-   ```
-
-   返回 JSON 里 `data.computers[].project_id` 就是。
-
-3. 登录 <https://api.hoody.com/auth/home>，在 Projects 里查看。
-
-### HOODY_TOKEN
-
-登录 <https://api.hoody.com/auth/home> → Keys and tokens → API keys，创建一个 `hdy_...` 令牌。
-
-### HOODY_SERVER_ID（可选）
-
-不填时脚本会自动从 `GET /api/v1/rentals` 取第一个 `status=active` 的 `server_id`（免费档就是自动分配的那台）。
+需要带 wx-reply 签名。`worker-cron` 目前仍调用旧的 `/run`，需要改为调用本接口；原 `/run` 已删除。
 
 ## 部署
-
-### 1. hoody-create
 
 ```bat
 cd /d F:\code\hoody-create
 npm install
-npx wrangler login
-npm run deploy
-```
-
-部署不会再因为 cron 超限失败。然后配置 secret：
-
-```bat
-npx wrangler secret put HOODY_PROJECT_ID
-npx wrangler secret put HOODY_TOKEN
-npx wrangler secret put CRON_SECRET
-```
-
-`CRON_SECRET` 直接复用 `worker-cron` 已有的那个值（与 Pages 的也相同），不新增口令。
-
-### 2. worker-cron（定时调用方）
-
-```bat
-cd /d F:\code\worker-cron
 npx wrangler deploy
 ```
 
-`worker-cron` 已有 `CRON_SECRET`，`hoody.ts` 直接复用它；`HOODY_CREATE` service binding 已在 `wrangler.toml` 里指向本 Worker。
+KV binding 已写入 `wrangler.toml`，代码提交后可由 Cloudflare Workers Builds 自动部署。Flagship 中的 `INSTABOX_API_KEY`、`INSTABOX_MACHINE_ID`、`CRON_SECRET`、`WX_REPLY_URL` 需要在控制台配置一次；`WX_REPLY_URL` 不再作为本地/全局变量维护。
+
+部署影响：
+
+- `worker-cron` 每小时调用旧 `/run` 会返回 404，直到它改成 `triggerLogin` 并去掉 Hoody 调用。
+- 15 分钟定时器未改为调用 `/instabox/tick` 前，本 Worker 不会自动执行。
 
 ## 测试
-
-### 1. 逻辑测试（不建真机器）
 
 ```bat
 cd /d F:\code\hoody-create
 npm test
 ```
 
-覆盖 7 种情况：0 台建 3 台并带 `server_id`、2 台补 1 台、3 台不建、401 不重试、查询失败跳过、没有 active 服务器跳过、503 重试后继续。全部用 mock。
+测试全部使用 mock fetch 和内存 KV，不访问真实 Instabox，不创建真实快照。
 
-### 2. 线上手动触发（会真的建机器）
+覆盖：
 
-```bat
-node -e "const c=require('crypto');const t=Date.now().toString();const s=c.createHash('md5').update(t+process.env.CRON_SECRET).digest('hex');fetch('https://hoody-create.xinqiao.workers.dev/run',{method:'POST',headers:{'X-Sign-Timestamp':t,'X-Signature':s}}).then(r=>r.text()).then(console.log)"
-```
-
-没有 active 服务器时返回 `{"error":"server-unavailable",...}`；有服务器时返回类似 `{"current":1,"limit":3,"serverId":"...","created":2}`。
-
-### 3. 验证定时
-
-```bat
-cd /d F:\code\worker-cron
-npx wrangler tail
-```
-
-整点后应看到 `[cron] hoody /run -> ...`。也可以先手动跑一次确认链路：
-
-```bat
-node -e "const c=require('crypto');const t=Date.now().toString();const s=c.createHash('md5').update(t+process.env.CRON_SECRET).digest('hex');fetch('https://hoody-create.xinqiao.workers.dev/run',{method:'POST',headers:{'X-Sign-Timestamp':t,'X-Signature':s}}).then(r=>r.text()).then(console.log)"
-```
-
-### 4. 本地联调（可选）
-
-```bat
-copy .dev.vars.example .dev.vars
-rem 编辑 .dev.vars 填入真实值
-npm run dev
-```
-
-另开终端：
-
-```bat
-curl "http://localhost:8787/__scheduled?cron=0+*+*+*+*"
-```
-
-## 注意
-
-- 不要把 token 写进 `wrangler.toml` 或提交到仓库，统一用 secret。
-- 免费档的 3 台是账号/服务器维度；注册自动送的那台也会计入。
-- 没有 active 服务器时不会创建，需先在 Hoody 领到免费服务器（`/users/me/free-tier-status` 查看 `can_claim`）。
-- 若 Hoody 对 Cloudflare 出口 IP 有拦截（403 / 人机验证），Worker 无法更换出口 IP，需要自建代理转发。
-- 请遵守 Hoody 的使用条款与配额，避免高频创建触发风控。
+- 未临近上限不拍快照
+- 临近上限创建快照
+- 0/不足 5 份不删除
+- 5 份先删最旧再创建
+- 超过 5 份先裁剪
+- 本次 run 已拍过不重复
+- 删除失败不创建
+- 配额重试
+- 强制挂起通知去重
+- 冷却中不唤醒
+- 外部唤醒后发送恢复通知
+- 空闲暂停唤醒不误报
+- 首次观测不补发
+- 短冷却跨 tick 补发
+- KV/配置缺失报错

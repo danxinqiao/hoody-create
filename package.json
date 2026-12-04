@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --test-scheduled",
+    "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "tail": "wrangler tail",
-    "test": "node --test test/worker.test.mjs"
+    "test": "node --test test/instabox.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
