@@ -11,7 +11,9 @@ Cloudflare Worker：每 15 分钟观测一台 Instabox 机器，在临近单次�
 1. 读取 Instabox 机器状态。
 2. `running` 且距离本次运行上限不足 60 分钟时，尝试创建 `ka-*` 快照。
 3. 检测强制挂起/恢复，通过 wx-push 发送通知。
-4. 在 Cloudflare KV 中记录通知判定所需的最小状态。
+4. 强制挂起冷却结束后，推送一条「机器已可唤醒」通知（不自动唤起）。
+5. 快照创建成功后，通过 wx-push 发送通知。
+6. 在 Cloudflare KV 中记录通知判定所需的最小状态。
 
 明确不做：
 
@@ -21,14 +23,26 @@ Cloudflare Worker：每 15 分钟观测一台 Instabox 机器，在临近单次�
 - 不启动、恢复、暂停或停止机器。
 - 机器空闲暂停后，等外部调用自行唤醒。
 
+## 唤醒接口 `POST /instabox/resume`
+
+手动唤醒（恢复）Instabox 机器。max-run 强制挂起用 Instabox 的 `/v1/machines/{id}/resume`，不是 `/wake`（后者只针对机器自身空闲暂停）。
+
+- 复用与 tick 完全相同的 wx-reply 签名校验（`verifyRequestSignature`），本地不做 HMAC 校验：调用方先 `POST https://wx-reply/sign`（带 `X-Cron-Token: CRON_SECRET`）拿到 `{timestamp, signature}`，再以 `X-Sign-Timestamp` / `X-Signature` 两个 header 调用本接口。验证通过 `WX_REPLY` binding 请求 `wx-reply` 的 `/verify` 完成；binding 缺失时按现有逻辑回退 `WX_REPLY_URL`。
+- 只操作配置中的单台机器（`INSTABOX_MACHINE_ID`），不接收机器 ID 参数。
+- 使用 A 方案：Instabox API 返回 2xx（或表示已有恢复操作进行中的 409）即视为成功并推送，文案 `机器已唤醒：<机器名>`；不轮询 Operation。
+- 机器已 `running` 时不调用唤醒 API，直接返回 `{ok:true, alreadyRunning:true}` 并推送 `机器已在运行：<机器名>`。
+- 冷却未结束（`cooldownUntil` 在未来）时不调用唤醒 API，返回 `ok:false, error:"machine_cooldown"`，由调用方稍后重试，不推送。
+- 需要 `INSTABOX_API_KEY` 具备 `machines:write` scope。
+- 所有推送标题固定为 `instabox机器状态`，只改内容。
+
 ## 认证
 
-`POST /instabox/tick` 复用原有 wx-reply 签名校验：
+`POST /instabox/tick` 和 `POST /instabox/resume` 复用同一套 wx-reply 签名校验：
 
 - `X-Sign-Timestamp`
 - `X-Signature`
 
-校验不通过返回 `401`。内部调用优先走 `WX_REPLY` service binding，未绑定时回退 `WX_REPLY_URL`。
+校验不通过返回 `401`。内部调用优先走 `WX_REPLY` service binding，未绑定时回退 `WX_REPLY_URL`。`signHeaders` / `pushWx` 只走 binding，不回退。
 
 ## 快照规则
 
@@ -51,10 +65,13 @@ Cloudflare Worker：每 15 分钟观测一台 Instabox 机器，在临近单次�
 2. `POST https://wx-reply/wx-push`，带 `X-Sign-Timestamp` / `X-Signature`。
 3. Body：`{ "title": "instabox机器状态", "content": "..." }`。
 
-content：
+content（标题固定 `instabox机器状态`，只有内容变化）：
 
 - 运行 → 强制挂起：`运行中 → 强制挂起（原因：达到上限，冷却至 12-04 12:30）`
 - 强制挂起 → 运行：`强制挂起 → 运行中（本次开始：12-04 10:00）`
+- 冷却结束、可唤醒：`机器已可唤醒（冷却于 12-04 12:30 结束）`
+- 备份成功：`备份成功：ka-20260101-0000-xxxxxx`
+- 唤醒接口成功：`机器已唤醒：<机器名>` / `机器已在运行：<机器名>`
 
 时间统一为北京时间 `MM-DD HH:mm`。签名或推送失败只记录日志，不重试，不影响 tick。
 
@@ -62,17 +79,20 @@ content：
 
 - `instabox.forced_suspend`：观测到新的 `cooldownUntil`。
 - `instabox.resumed`：上次是强制挂起，本次机器已 `running`。
+- `instabox.wakeable`：强制挂起后 `cooldownUntil` 已过、机器仍非 running，只通知不唤起。
+- `instabox.snapshot_created`：本轮真正创建了新快照（本轮已拍过不推送）。
 
-判定使用两个 KV 值：
+判定使用三个 KV 值：
 
 ```text
 lastCooldownUntil
 pendingResume
+wakeableNotified
 ```
 
 - 首次观测只建立基线，不补发当前冷却通知。
-- 同一次冷却不重复通知。
-- 冷却结束但机器仍暂停时不通知，也不唤醒。
+- 同一次冷却不重复通知；`wakeableNotified` 保证「可唤醒」通知每次冷却只推一次。
+- 冷却结束但机器仍暂停时推 `instabox.wakeable` 通知（可手动调 `/instabox/resume`），**不自动唤醒**。
 - 外部调用唤醒后，下一轮检测到 `pendingResume && running` 才发恢复通知。
 - 5–20 分钟的短冷却如果完全落在两次 tick 之间，轮询可能看不到；需要更精确时可后续接 Instabox webhook。
 
@@ -111,7 +131,8 @@ Key 为 `instabox:state:<machineId>`，value 只有：
 ```json
 {
   "lastCooldownUntil": "2026-12-04T09:00:00.000Z",
-  "pendingResume": true
+  "pendingResume": true,
+  "wakeableNotified": false
 }
 ```
 
@@ -167,4 +188,7 @@ npm test
 - 空闲暂停唤醒不误报
 - 首次观测不补发
 - 短冷却跨 tick 补发
+- 快照创建成功推送、本轮已拍过不重复推送
+- 冷却结束后可唤醒通知只推一次、不自动唤起
+- 唤醒接口：签名校验、恢复、已在运行、冷却中拒绝、各推送文案
 - KV/配置缺失报错

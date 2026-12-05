@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
 import worker from "../src/index.js";
-import { tick } from "../src/instabox.js";
+import { tick, resumeMachine } from "../src/instabox.js";
 
 const originalFetch = globalThis.fetch;
 const originalConsole = {
@@ -81,7 +81,7 @@ function installFetch(handler) {
   return calls;
 }
 
-function wxReplyMock({ signStatus = 200, pushStatus = 200 } = {}) {
+function wxReplyMock({ signStatus = 200, pushStatus = 200, verifyStatus = 200, valid = true } = {}) {
   const calls = [];
   return {
     calls,
@@ -91,6 +91,10 @@ function wxReplyMock({ signStatus = 200, pushStatus = 200 } = {}) {
       if (path === "/wx-push") entry.body = await request.json().catch(() => null);
       calls.push(entry);
 
+      if (path === "/verify") {
+        if (verifyStatus !== 200) return jsonResponse({ error: "verify failed" }, verifyStatus);
+        return jsonResponse({ valid });
+      }
       if (path === "/sign") {
         if (signStatus !== 200) return jsonResponse({ error: "sign failed" }, signStatus);
         return jsonResponse({ timestamp: "1700000000000", signature: "sig" });
@@ -153,7 +157,7 @@ test("running far from the limit does not snapshot", async () => {
   assert.equal(result.ok, true);
   assert.equal(result.snapshotted, null);
   assert.equal(posts(calls).length, 0);
-  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: null, pendingResume: false });
+  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: null, pendingResume: false, wakeableNotified: false });
 });
 
 test("running near the limit creates a snapshot", async () => {
@@ -303,7 +307,7 @@ test("running to forced suspension notifies once", async () => {
   box.machine = machine({ state: "suspended", cooldownUntil: cooldown, cooldownReason: "max_run" });
   const first = await tick(env(kv));
   assert.deepEqual(first.transitions, ["instabox.forced_suspend"]);
-  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: true });
+  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: true, wakeableNotified: false });
 
   const second = await tick(env(kv));
   assert.deepEqual(second.transitions, []);
@@ -321,8 +325,9 @@ test("cooldown ending while still suspended does not wake or notify", async () =
 
   const result = await tick(env(kv));
 
-  assert.deepEqual(result.transitions, []);
-  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: true });
+  // 冷却结束但机器仍暂停：应发可唤醒通知（不自动唤起），且状态标记为已通知。
+  assert.deepEqual(result.transitions, ["instabox.wakeable"]);
+  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: true, wakeableNotified: true });
 });
 
 test("external wake after a forced suspension notifies resumed", async () => {
@@ -338,7 +343,7 @@ test("external wake after a forced suspension notifies resumed", async () => {
   const result = await tick(env(kv));
 
   assert.deepEqual(result.transitions, ["instabox.resumed"]);
-  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: false });
+  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: false, wakeableNotified: false });
 });
 
 test("idle suspension wake does not notify", async () => {
@@ -364,7 +369,7 @@ test("first observation in forced cooldown only records the baseline", async () 
   const result = await tick(env(kv));
 
   assert.deepEqual(result.transitions, []);
-  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: false });
+  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: false, wakeableNotified: false });
 });
 
 test("a short cooldown missed between ticks sends both forced and resumed", async () => {
@@ -380,7 +385,7 @@ test("a short cooldown missed between ticks sends both forced and resumed", asyn
   const result = await tick(env(kv));
 
   assert.deepEqual(result.transitions, ["instabox.forced_suspend", "instabox.resumed"]);
-  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: false });
+  assert.deepEqual(await stateOf(kv), { lastCooldownUntil: cooldown, pendingResume: false, wakeableNotified: false });
 });
 
 test("missing KV binding is reported", async () => {
@@ -436,7 +441,8 @@ test("resumed pushes the fixed title and content", async () => {
   );
   const runStartedAt = "2026-12-04T02:00:00.000Z";
   const box = {
-    machine: machine({ state: "running", runStartedAt, cooldownUntil: null }),
+    // maxRunMinutes=-1 关闭快照，避免本用例混入 snapshot_created 推送。
+    machine: machine({ state: "running", runStartedAt, cooldownUntil: null, maxRunMinutes: -1 }),
     snapshots: [],
   };
   apiMock(box);
@@ -534,5 +540,132 @@ test("health endpoint names the tick route", async () => {
   const response = await worker.fetch(new Request("https://example.com/"), {});
 
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).endpoint, "POST /instabox/tick");
+  assert.deepEqual((await response.json()).endpoints, ["POST /instabox/tick", "POST /instabox/resume"]);
+});
+
+// ---- 新增功能：备份成功推送 / 可唤醒通知 / 唤醒接口 ----
+
+test("snapshot creation pushes a success message", async () => {
+  const kv = createKv();
+  const box = {
+    machine: machine({ runStartedAt: new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString() }),
+    snapshots: [],
+  };
+  apiMock(box);
+  const wx = wxReplyMock();
+
+  const result = await tick({ ...env(kv), CRON_SECRET: "secret", WX_REPLY: wx });
+
+  assert.deepEqual(result.transitions, ["instabox.snapshot_created"]);
+  const push = wx.calls.find((call) => call.path === "/wx-push");
+  assert.ok(push);
+  assert.match(push.body.content, /^备份成功：ka-\d{8}-\d{4}-/);
+});
+
+test("wakeable notification is sent once when cooldown ends and never auto-resumes", async () => {
+  const kv = createKv();
+  const cooldown = new Date(Date.now() - 60 * 1000).toISOString();
+  await kv.put(
+    "instabox:state:m_1",
+    JSON.stringify({ lastCooldownUntil: cooldown, pendingResume: true }),
+  );
+  const box = { machine: machine({ state: "suspended", cooldownUntil: null }), snapshots: [] };
+  const calls = apiMock(box);
+  const wx = wxReplyMock();
+
+  const first = await tick({ ...env(kv), CRON_SECRET: "secret", WX_REPLY: wx });
+  assert.deepEqual(first.transitions, ["instabox.wakeable"]);
+  assert.equal(calls.some((call) => call.url.includes("/resume") || call.url.includes("/wake")), false);
+  const push = wx.calls.filter((call) => call.path === "/wx-push");
+  assert.equal(push.length, 1);
+  assert.match(push[0].body.content, /^机器已可唤醒（冷却于 /);
+
+  // 第二轮不应重复推送
+  const second = await tick({ ...env(kv), CRON_SECRET: "secret", WX_REPLY: wx });
+  assert.deepEqual(second.transitions, []);
+});
+
+test("resume route requires a wx-reply signature", async () => {
+  const response = await worker.fetch(
+    new Request("https://example.com/instabox/resume", { method: "POST" }),
+    {},
+  );
+  assert.equal(response.status, 401);
+});
+
+function resumeApiMock(machineOverrides) {
+  return installFetch((call) => {
+    const path = new URL(call.url).pathname;
+    if (call.method === "GET" && path === "/v1/machines/m_1") {
+      return jsonResponse(machine({ ...machineOverrides, id: "m_1" }));
+    }
+    if (call.method === "POST" && path === "/v1/machines/m_1/resume") {
+      return jsonResponse({ id: "op-1" }, 202);
+    }
+    return jsonResponse({ error: "not found" }, 404);
+  });
+}
+
+test("resume route restores a suspended machine and pushes a message", async () => {
+  const calls = resumeApiMock({ state: "suspended", cooldownUntil: null, maxRunMinutes: -1 });
+  const wx = wxReplyMock();
+  const envWithWx = { ...env(createKv()), CRON_SECRET: "secret", WX_REPLY: wx };
+
+  const result = await resumeMachine(envWithWx);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.state, "resuming");
+  const post = calls.find((call) => call.method === "POST" && call.url.endsWith("/v1/machines/m_1/resume"));
+  assert.ok(post);
+  assert.ok(post.headers["Idempotency-Key"]);
+  const push = wx.calls.find((call) => call.path === "/wx-push");
+  assert.ok(push);
+  assert.match(push.body.content, /^机器已唤醒：/);
+});
+
+test("resume route on a running machine skips API call but pushes a message", async () => {
+  const calls = resumeApiMock({ state: "running", cooldownUntil: null, maxRunMinutes: -1 });
+  const wx = wxReplyMock();
+  const envWithWx = { ...env(createKv()), CRON_SECRET: "secret", WX_REPLY: wx };
+
+  const result = await resumeMachine(envWithWx);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.alreadyRunning, true);
+  assert.equal(calls.some((call) => call.method === "POST"), false);
+  const push = wx.calls.find((call) => call.path === "/wx-push");
+  assert.ok(push);
+  assert.match(push.body.content, /^机器已在运行：/);
+});
+
+test("resume route refuses during cooldown and does not push", async () => {
+  const cooldown = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+  const calls = resumeApiMock({ state: "suspended", cooldownUntil: cooldown, maxRunMinutes: -1 });
+  const wx = wxReplyMock();
+  const envWithWx = { ...env(createKv()), CRON_SECRET: "secret", WX_REPLY: wx };
+
+  const result = await resumeMachine(envWithWx);
+
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "machine_cooldown");
+  assert.equal(calls.some((call) => call.method === "POST"), false);
+  assert.equal(wx.calls.some((call) => call.path === "/wx-push"), false);
+});
+
+test("resume route verifies signature through wx-reply binding", async () => {
+  const calls = resumeApiMock({ state: "suspended", cooldownUntil: null, maxRunMinutes: -1 });
+  const wx = wxReplyMock();
+  const signedEnv = { ...env(createKv()), CRON_SECRET: "secret", WX_REPLY: wx };
+
+  const response = await worker.fetch(
+    new Request("https://example.com/instabox/resume", {
+      method: "POST",
+      headers: { "X-Sign-Timestamp": "1700000000000", "X-Signature": "sig" },
+    }),
+    signedEnv,
+  );
+
+  assert.equal(response.status, 200);
+  assert.ok(wx.calls.some((call) => call.path === "/verify"));
+  assert.equal(calls.some((call) => call.method === "POST" && call.url.endsWith("/resume")), true);
 });

@@ -4,6 +4,7 @@ const API_BASE = "https://api.instabox.sh"; // Instabox fixed API host, keep har
 const SNAPSHOT_ENABLED = true; // This worker always takes snapshots.
 const SNAPSHOT_MAX = 5; // Instabox snapshot quota used by this worker.
 const SNAPSHOT_PREFIX = "ka-"; // Only manage snapshots created by this worker.
+const RESUME_PATH = "/resume"; // Max-run suspension is resumed with /resume, not /wake (idle only).
 const SNAP_AHEAD_MS = 60 * 60 * 1000; // Start trying 60 minutes before max run.
 const SNAP_MIN_ELAPSED_MS = 60 * 60 * 1000; // Never snapshot in the first 60 minutes.
 const TIME_ZONE = "Asia/Shanghai"; // Snapshot names use Beijing time.
@@ -263,6 +264,13 @@ function runtimeInfo(machine, now = Date.now()) {
   };
 }
 
+// 冷却是否已结束：无冷却字段，或截止时间已过。用于判断强制挂起后是否可唤醒。
+function cooldownUntilPassed(cooldownUntil, now) {
+  if (!cooldownUntil) return true;
+  const at = Date.parse(cooldownUntil);
+  return Number.isFinite(at) && at <= now;
+}
+
 function event(type, c, machine, runtime, now, extra = {}) {
   return {
     type,
@@ -281,6 +289,18 @@ function event(type, c, machine, runtime, now, extra = {}) {
 function notificationContent(notification) {
   if (notification.type === "instabox.forced_suspend") {
     return `运行中 → 强制挂起（原因：达到上限，冷却至 ${shortTime(notification.cooldownUntil)}）`;
+  }
+  if (notification.type === "instabox.wakeable") {
+    return `机器已可唤醒（冷却于 ${shortTime(notification.cooldownUntil)} 结束）`;
+  }
+  if (notification.type === "instabox.snapshot_created") {
+    return `备份成功：${notification.snapshotName}`;
+  }
+  if (notification.type === "instabox.resume_requested") {
+    return `机器已唤醒：${notification.machineName || notification.machineId}`;
+  }
+  if (notification.type === "instabox.already_running") {
+    return `机器已在运行：${notification.machineName || notification.machineId}`;
   }
   return `强制挂起 → 运行中（本次开始：${shortTime(notification.runStartedAt)}）`;
 }
@@ -338,23 +358,45 @@ export async function tick(env) {
   const cooldown = machine.cooldownUntil || null;
   let lastCooldownUntil = previous?.lastCooldownUntil ?? null;
   let pendingResume = previous?.pendingResume === true;
+  let wakeableNotified = previous?.wakeableNotified === true;
   const notifications = [];
 
   if (firstObservation) {
     lastCooldownUntil = cooldown;
     pendingResume = false;
+    wakeableNotified = false;
   } else {
+    let justSuspended = false;
     if (cooldown !== null && cooldown !== lastCooldownUntil) {
+      // 观测到新的强制挂起冷却：发通知、标记待恢复、重置"可唤醒"去重。
       notifications.push(event("instabox.forced_suspend", c, machine, runtime, now));
       pendingResume = true;
+      wakeableNotified = false;
+      justSuspended = true;
     }
     if (pendingResume && machine.state === "running") {
+      // 外部唤醒后，下一轮检测到运行中才发恢复通知。
       notifications.push(
         event("instabox.resumed", c, machine, runtime, now, {
           previousCooldownUntil: lastCooldownUntil,
         }),
       );
       pendingResume = false;
+      wakeableNotified = false;
+    } else if (
+      pendingResume &&
+      !justSuspended &&
+      machine.state !== "running" &&
+      !wakeableNotified &&
+      cooldownUntilPassed(cooldown, now)
+    ) {
+      // 强制挂起后冷却已结束、机器仍暂停：只通知可唤醒，绝不自动唤起。
+      notifications.push(
+        event("instabox.wakeable", c, machine, runtime, now, {
+          previousCooldownUntil: lastCooldownUntil,
+        }),
+      );
+      wakeableNotified = true;
     }
     if (cooldown !== null) lastCooldownUntil = cooldown;
   }
@@ -369,7 +411,16 @@ export async function tick(env) {
       const threshold = Math.max(SNAP_MIN_ELAPSED_MS, limitMs - SNAP_AHEAD_MS);
       if (elapsed >= threshold) {
         snapshot = await ensureSnapshot(c, machineId, runStart, now);
-        if (!snapshot.ok) console.error(`[instabox] snapshot failed: ${snapshot.error}`);
+        if (!snapshot.ok) {
+          console.error(`[instabox] snapshot failed: ${snapshot.error}`);
+        } else if (!snapshot.skipped) {
+          // 真正创建了新快照（含 409 重名视为成功）才推送；本轮已拍过则跳过。
+          notifications.push(
+            event("instabox.snapshot_created", c, machine, runtime, now, {
+              snapshotName: snapshot.name,
+            }),
+          );
+        }
       }
     } else {
       console.warn("[instabox] skip snapshot: invalid runStartedAt or maxRunMinutes");
@@ -379,11 +430,12 @@ export async function tick(env) {
   const stateChanged =
     firstObservation ||
     lastCooldownUntil !== (previous?.lastCooldownUntil ?? null) ||
-    pendingResume !== (previous?.pendingResume === true);
+    pendingResume !== (previous?.pendingResume === true) ||
+    wakeableNotified !== (previous?.wakeableNotified === true);
 
   if (stateChanged) {
     try {
-      await writeState(c, { lastCooldownUntil, pendingResume });
+      await writeState(c, { lastCooldownUntil, pendingResume, wakeableNotified });
     } catch (error) {
       return { ok: false, error: error.message, runtime, transitions: notifications.map((n) => n.type) };
     }
@@ -409,4 +461,75 @@ export async function tick(env) {
     transitions: notifications.map((n) => n.type),
     runtime,
   };
+}
+
+/**
+ * 唤醒（恢复）Instabox 机器。
+ * max-run 强制挂起用 /resume，不是 /wake（后者只针对自身空闲暂停的机器）。
+ * 冷却未结束不调用 API，直接返回错误让调用方稍后重试。
+ * 成功（含已在运行）只推送通知，不在此处自动改写 KV 状态——下一轮 tick 会观测到并清理。
+ */
+export async function resumeMachine(env) {
+  const c = cfg(env);
+  if (!c.key) return { ok: false, error: "missing INSTABOX_API_KEY" };
+  if (!c.machine) return { ok: false, error: "missing INSTABOX_MACHINE_ID" };
+
+  const now = Date.now();
+  const fetched = await api(c, `/v1/machines/${encodeURIComponent(c.machine)}`);
+  if (!fetched.ok) {
+    return {
+      ok: false,
+      error: `get machine ${fetched.status} ${String(fetched.text || "").slice(0, 160)}`,
+    };
+  }
+
+  const machine = fetched.json || {};
+  const machineId = machine.id || c.machine;
+  const runtime = runtimeInfo(machine, now);
+  const cooldown = machine.cooldownUntil || null;
+
+  if (machine.state === "running") {
+    await safeNotify(env, event("instabox.already_running", c, machine, runtime, now));
+    return { ok: true, alreadyRunning: true, state: machine.state, machineId };
+  }
+
+  if (!cooldownUntilPassed(cooldown, now)) {
+    return {
+      ok: false,
+      error: "machine_cooldown",
+      cooldownUntil: cooldown,
+      cooldownRemainingMinutes: runtime.cooldownRemainingMinutes,
+      state: machine.state,
+    };
+  }
+
+  const resumed = await api(c, `/v1/machines/${encodeURIComponent(machineId)}${RESUME_PATH}`, {
+    method: "POST",
+    idem: `instabox-resume-${machineId}-${crypto.randomUUID()}`,
+  });
+  if (!resumed.ok && resumed.status !== 409) {
+    return {
+      ok: false,
+      error: `resume ${resumed.status} ${String(resumed.text || "").slice(0, 160)}`,
+    };
+  }
+
+  // 2xx 视为成功即推送（A 方案）；409 operation_conflict 表示已有恢复操作在进行，也可能仍成功。
+  await safeNotify(env, event("instabox.resume_requested", c, machine, runtime, now));
+
+  return {
+    ok: true,
+    state: "resuming",
+    machineId,
+    operationId: resumed.json?.id ?? null,
+    status: resumed.status,
+  };
+}
+
+async function safeNotify(env, notification) {
+  try {
+    await notify(env, notification);
+  } catch (error) {
+    console.error(`[instabox] notify failed: ${error.message}`);
+  }
 }

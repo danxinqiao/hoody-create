@@ -1,6 +1,6 @@
 import { verifyRequestSignature } from "./auth.js";
 import { loadConfig } from "./config.js";
-import { CONFIG_FALLBACKS, tick } from "./instabox.js";
+import { CONFIG_FALLBACKS, tick, resumeMachine } from "./instabox.js";
 
 export default {
   async fetch(request, env) {
@@ -17,10 +17,19 @@ export default {
       return json(result, result.ok ? 200 : 502);
     }
 
+    if (request.method === "POST" && pathname === "/instabox/resume") {
+      const signed = await verifyRequestSignature(request, cfg);
+      if (!signed) {
+        return json({ error: "unauthorized" }, 401);
+      }
+      const result = await resumeMachine(cfg);
+      return json(result, result.ok ? 200 : 502);
+    }
+
     return json({
       ok: true,
       worker: "hoody-create",
-      endpoint: "POST /instabox/tick",
+      endpoints: ["POST /instabox/tick", "POST /instabox/resume"],
     });
   },
 };
