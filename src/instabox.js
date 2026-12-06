@@ -328,127 +328,117 @@ async function writeState(c, state) {
   }
 }
 
-export async function tick(env) {
-  const c = cfg(env);
-  if (!c.key) return { ok: false, error: "missing INSTABOX_API_KEY" };
-  if (!c.machine) return { ok: false, error: "missing INSTABOX_MACHINE_ID" };
-  if (!c.kv) return { ok: false, error: "missing xinqiao KV binding" };
+function configError(c) {
+  if (!c.key) return "missing INSTABOX_API_KEY";
+  if (!c.machine) return "missing INSTABOX_MACHINE_ID";
+  if (!c.kv) return "missing xinqiao KV binding";
+  return null;
+}
 
-  const now = Date.now();
-  const fetched = await api(c, `/v1/machines/${encodeURIComponent(c.machine)}`);
-  if (!fetched.ok) {
-    return {
-      ok: false,
-      error: `get machine ${fetched.status} ${String(fetched.text || "").slice(0, 160)}`,
-    };
-  }
+function machineFetchError(fetched) {
+  return {
+    ok: false,
+    error: `get machine ${fetched.status} ${String(fetched.text || "").slice(0, 160)}`,
+  };
+}
 
-  const machine = fetched.json || {};
-  const machineId = machine.id || c.machine;
-  const runtime = runtimeInfo(machine, now);
-
-  let previous;
-  try {
-    previous = await readState(c);
-  } catch (error) {
-    return { ok: false, error: error.message, runtime };
-  }
-
+function nextState(machine, previous, runtime, c, now) {
   const firstObservation = previous === null;
   const cooldown = machine.cooldownUntil || null;
-  let lastCooldownUntil = previous?.lastCooldownUntil ?? null;
-  let pendingResume = previous?.pendingResume === true;
-  let wakeableNotified = previous?.wakeableNotified === true;
+  const values = {
+    lastCooldownUntil: previous?.lastCooldownUntil ?? null,
+    pendingResume: previous?.pendingResume === true,
+    wakeableNotified: previous?.wakeableNotified === true,
+  };
   const notifications = [];
 
   if (firstObservation) {
-    lastCooldownUntil = cooldown;
-    pendingResume = false;
-    wakeableNotified = false;
+    values.lastCooldownUntil = cooldown;
+    values.pendingResume = false;
+    values.wakeableNotified = false;
   } else {
     let justSuspended = false;
-    if (cooldown !== null && cooldown !== lastCooldownUntil) {
+    if (cooldown !== null && cooldown !== values.lastCooldownUntil) {
       // 观测到新的强制挂起冷却：发通知、标记待恢复、重置"可唤醒"去重。
       notifications.push(event("instabox.forced_suspend", c, machine, runtime, now));
-      pendingResume = true;
-      wakeableNotified = false;
+      values.pendingResume = true;
+      values.wakeableNotified = false;
       justSuspended = true;
     }
-    if (pendingResume && machine.state === "running") {
+    if (values.pendingResume && machine.state === "running") {
       // 外部唤醒后，下一轮检测到运行中才发恢复通知。
       notifications.push(
         event("instabox.resumed", c, machine, runtime, now, {
-          previousCooldownUntil: lastCooldownUntil,
+          previousCooldownUntil: values.lastCooldownUntil,
         }),
       );
-      pendingResume = false;
-      wakeableNotified = false;
+      values.pendingResume = false;
+      values.wakeableNotified = false;
     } else if (
-      pendingResume &&
+      values.pendingResume &&
       !justSuspended &&
       machine.state !== "running" &&
-      !wakeableNotified &&
+      !values.wakeableNotified &&
       cooldownUntilPassed(cooldown, now)
     ) {
       // 强制挂起后冷却已结束、机器仍暂停：只通知可唤醒，绝不自动唤起。
       notifications.push(
         event("instabox.wakeable", c, machine, runtime, now, {
-          previousCooldownUntil: lastCooldownUntil,
+          previousCooldownUntil: values.lastCooldownUntil,
         }),
       );
-      wakeableNotified = true;
+      values.wakeableNotified = true;
     }
-    if (cooldown !== null) lastCooldownUntil = cooldown;
+    if (cooldown !== null) values.lastCooldownUntil = cooldown;
   }
 
-  let snapshot = null;
-  if (SNAPSHOT_ENABLED && machine.state === "running") {
-    const runStart = Date.parse(machine.runStartedAt);
-    const maxRunMinutes = Number(machine.maxRunMinutes);
-    if (Number.isFinite(runStart) && Number.isFinite(maxRunMinutes) && maxRunMinutes > 0) {
-      const limitMs = maxRunMinutes * 60000;
-      const elapsed = now - runStart;
-      const threshold = Math.max(SNAP_MIN_ELAPSED_MS, limitMs - SNAP_AHEAD_MS);
-      if (elapsed >= threshold) {
-        snapshot = await ensureSnapshot(c, machineId, runStart, now);
-        if (!snapshot.ok) {
-          console.error(`[instabox] snapshot failed: ${snapshot.error}`);
-        } else if (!snapshot.skipped) {
-          // 真正创建了新快照（含 409 重名视为成功）才推送；本轮已拍过则跳过。
-          notifications.push(
-            event("instabox.snapshot_created", c, machine, runtime, now, {
-              snapshotName: snapshot.name,
-            }),
-          );
-        }
-      }
-    } else {
-      console.warn("[instabox] skip snapshot: invalid runStartedAt or maxRunMinutes");
-    }
-  }
-
-  const stateChanged =
+  const changed =
     firstObservation ||
-    lastCooldownUntil !== (previous?.lastCooldownUntil ?? null) ||
-    pendingResume !== (previous?.pendingResume === true) ||
-    wakeableNotified !== (previous?.wakeableNotified === true);
+    values.lastCooldownUntil !== (previous?.lastCooldownUntil ?? null) ||
+    values.pendingResume !== (previous?.pendingResume === true) ||
+    values.wakeableNotified !== (previous?.wakeableNotified === true);
+  return { values, notifications, changed };
+}
 
-  if (stateChanged) {
-    try {
-      await writeState(c, { lastCooldownUntil, pendingResume, wakeableNotified });
-    } catch (error) {
-      return { ok: false, error: error.message, runtime, transitions: notifications.map((n) => n.type) };
-    }
+async function maybeSnapshot(c, machine, machineId, runtime, now, notifications) {
+  if (!SNAPSHOT_ENABLED || machine.state !== "running") return null;
+
+  const runStart = Date.parse(machine.runStartedAt);
+  const maxRunMinutes = Number(machine.maxRunMinutes);
+  if (!Number.isFinite(runStart) || !Number.isFinite(maxRunMinutes) || maxRunMinutes <= 0) {
+    console.warn("[instabox] skip snapshot: invalid runStartedAt or maxRunMinutes");
+    return null;
   }
 
+  const limitMs = maxRunMinutes * 60000;
+  const threshold = Math.max(SNAP_MIN_ELAPSED_MS, limitMs - SNAP_AHEAD_MS);
+  if (now - runStart < threshold) return null;
+
+  const snapshot = await ensureSnapshot(c, machineId, runStart, now);
+  if (!snapshot.ok) {
+    console.error(`[instabox] snapshot failed: ${snapshot.error}`);
+  } else if (!snapshot.skipped) {
+    // 真正创建了新快照（含 409 重名视为成功）才推送；本轮已拍过则跳过。
+    notifications.push(
+      event("instabox.snapshot_created", c, machine, runtime, now, {
+        snapshotName: snapshot.name,
+      }),
+    );
+  }
+  return snapshot;
+}
+
+async function notifyAll(env, notifications) {
   for (const notification of notifications) {
     try {
       await notify(env, notification);
-    } catch (error) {
-      console.error(`[instabox] notify failed: ${error.message}`);
+    } catch (err) {
+      console.error(`[instabox] notify failed: ${err.message}`);
     }
   }
+}
 
+function tickResult(runtime, snapshot, notifications) {
   return {
     ok: true,
     state: runtime.state,
@@ -461,6 +451,67 @@ export async function tick(env) {
     transitions: notifications.map((n) => n.type),
     runtime,
   };
+}
+
+async function requestInstaboxIfAllowed(env) {
+  let allowed = false;
+  try {
+    allowed = (await env.TEST_FLAGS?.getBooleanValue("INSTABOX_ALLOW_ACC", false)) ?? false;
+  } catch (err) {
+    console.error("[acc] flag read failed:", err);
+    return;
+  }
+
+  if (!allowed) {
+    console.log("不需要发送instabox的请求");
+    return;
+  }
+
+  try {
+    const url = await env.SECRETS_STORE?.get();
+    if (!url) throw new Error("missing secret INSTABOX-PUBLICE");
+    await fetch(url, { method: "GET" });
+    console.log("已发送instabox的请求");
+  } catch (err) {
+    console.error("[acc] request failed:", err);
+  }
+}
+
+export async function tick(env) {
+  await requestInstaboxIfAllowed(env);
+
+  const c = cfg(env);
+  const error = configError(c);
+  if (error) return { ok: false, error };
+
+  const now = Date.now();
+  const fetched = await api(c, `/v1/machines/${encodeURIComponent(c.machine)}`);
+  if (!fetched.ok) return machineFetchError(fetched);
+
+  const machine = fetched.json || {};
+  const machineId = machine.id || c.machine;
+  const runtime = runtimeInfo(machine, now);
+
+  let previous;
+  try {
+    previous = await readState(c);
+  } catch (err) {
+    return { ok: false, error: err.message, runtime };
+  }
+
+  const state = nextState(machine, previous, runtime, c, now);
+  const snapshot = await maybeSnapshot(c, machine, machineId, runtime, now, state.notifications);
+
+  if (state.changed) {
+    try {
+      await writeState(c, state.values);
+    } catch (err) {
+      return { ok: false, error: err.message, runtime, transitions: state.notifications.map((n) => n.type) };
+    }
+  }
+
+  await notifyAll(env, state.notifications);
+  return tickResult(runtime, snapshot, state.notifications);
 }
 
 /**

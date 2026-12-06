@@ -1,7 +1,7 @@
 #AOCI-ROOT-MANIFEST: 1
 #Format-Version: cognition-volumes/v1
 #Locale: en-US
-#Project: hoody-create
-#Global-Invariants: -
+#Project: Cloudflare Worker observing one Instabox machine: signed tick and resume endpoints, ka-* snapshot rotation near the max-run limit, wx-push state notifications, and minimal KV transition state.
+#Global-Invariants: All endpoints require a wx-reply signature verified through the WX_REPLY binding; max-run recovery uses /resume, never /wake, and is refused while cooling; the worker never renews leases, drains, wakes idle machines or starts machines; KV holds only lastCooldownUntil, pendingResume and wakeableNotified; no cron trigger, worker-cron calls tick every 15 minutes.
 #Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
 #Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

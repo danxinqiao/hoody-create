@@ -669,3 +669,69 @@ test("resume route verifies signature through wx-reply binding", async () => {
   assert.ok(wx.calls.some((call) => call.path === "/verify"));
   assert.equal(calls.some((call) => call.method === "POST" && call.url.endsWith("/resume")), true);
 });
+
+function captureLogs() {
+  const lines = [];
+  const previous = console.log;
+  console.log = (...args) => lines.push(args.join(" "));
+  return { lines, restore: () => { console.log = previous; } };
+}
+
+test("flag false skips the acc request and logs the skip", async () => {
+  const logs = captureLogs();
+  try {
+    const box = { machine: machine(), snapshots: [] };
+    apiMock(box);
+    let secretRead = false;
+
+    const result = await tick({
+      ...env(createKv()),
+      TEST_FLAGS: { getBooleanValue: async () => false },
+      SECRETS_STORE: { get: async () => { secretRead = true; return "https://acc.example.com/tick"; } },
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(secretRead, false);
+    assert.ok(logs.lines.includes("不需要发送instabox的请求"));
+  } finally {
+    logs.restore();
+  }
+});
+
+test("flag true GETs the secret URL and logs the send", async () => {
+  const logs = captureLogs();
+  try {
+    const box = { machine: machine(), snapshots: [] };
+    const calls = apiMock(box);
+
+    const result = await tick({
+      ...env(createKv()),
+      TEST_FLAGS: {
+        getBooleanValue: async (key, fallback) => {
+          assert.equal(key, "INSTABOX_ALLOW_ACC");
+          assert.equal(fallback, false);
+          return true;
+        },
+      },
+      SECRETS_STORE: { get: async () => "https://acc.example.com/tick" },
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(calls.some((call) => call.url === "https://acc.example.com/tick" && call.method === "GET"), true);
+    assert.ok(logs.lines.includes("已发送instabox的请求"));
+  } finally {
+    logs.restore();
+  }
+});
+
+test("flag read failure does not fail the tick", async () => {
+  const box = { machine: machine(), snapshots: [] };
+  apiMock(box);
+
+  const result = await tick({
+    ...env(createKv()),
+    TEST_FLAGS: { getBooleanValue: async () => { throw new Error("flag down"); } },
+  });
+
+  assert.equal(result.ok, true);
+});

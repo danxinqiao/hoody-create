@@ -19,5 +19,11 @@ service = "wx-reply"
 binding = "xinqiao"
 id = "bc591eab842046308910f63e80620d3e"
 
+# 保存 INSTABOX-PUBLICE 的 HTTPS 地址，由 tick 在开关打开时 GET 请求
+[[secrets_store_secrets]]
+binding = "SECRETS_STORE"
+store_id = "dedc32a4f71e41568b4730abb2676097"
+secret_name = "INSTABOX-PUBLICE"
+
 [observability]
 enabled = true
