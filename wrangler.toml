@@ -32,7 +32,7 @@ class_name = "TickScheduler"
 
 [[migrations]]
 tag = "v1"
-new_classes = ["TickScheduler"]
+new_sqlite_classes = ["TickScheduler"]
 
 [observability]
 enabled = true
