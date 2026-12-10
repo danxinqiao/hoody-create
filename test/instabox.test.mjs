@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { afterEach, beforeEach } from "node:test";
 import worker from "../src/index.js";
 import { tick, resumeMachine } from "../src/instabox.js";
+import { nextDelayMs, runAccCycle } from "../src/scheduler-core.js";
 
 const originalFetch = globalThis.fetch;
 const originalConsole = {
@@ -540,7 +541,7 @@ test("health endpoint names the tick route", async () => {
   const response = await worker.fetch(new Request("https://example.com/"), {});
 
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).endpoints, ["POST /instabox/tick", "POST /instabox/resume"]);
+  assert.deepEqual((await response.json()).endpoints, ["POST /instabox/tick", "POST /instabox/resume", "POST /instabox/acc"]);
 });
 
 // ---- 新增功能：备份成功推送 / 可唤醒通知 / 唤醒接口 ----
@@ -670,68 +671,143 @@ test("resume route verifies signature through wx-reply binding", async () => {
   assert.equal(calls.some((call) => call.method === "POST" && call.url.endsWith("/resume")), true);
 });
 
-function captureLogs() {
-  const lines = [];
-  const previous = console.log;
-  console.log = (...args) => lines.push(args.join(" "));
-  return { lines, restore: () => { console.log = previous; } };
+function fakeStorage() {
+  let alarm = null;
+  const events = [];
+  return {
+    events,
+    get alarm() { return alarm; },
+    async getAlarm() { return alarm; },
+    async setAlarm(at) { alarm = at; events.push(["setAlarm", at]); },
+    async deleteAlarm() { alarm = null; events.push(["deleteAlarm"]); },
+  };
 }
 
-test("flag false skips the acc request and logs the skip", async () => {
-  const logs = captureLogs();
-  try {
-    const box = { machine: machine(), snapshots: [] };
-    apiMock(box);
-    let secretRead = false;
-
-    const result = await tick({
-      ...env(createKv()),
-      TEST_FLAGS: { getBooleanValue: async () => false },
-      SECRETS_STORE: { get: async () => { secretRead = true; return "https://acc.example.com/tick"; } },
-    });
-
-    assert.equal(result.ok, true);
-    assert.equal(secretRead, false);
-    assert.ok(logs.lines.includes("不需要发送instabox的请求"));
-  } finally {
-    logs.restore();
-  }
-});
-
-test("flag true GETs the secret URL and logs the send", async () => {
-  const logs = captureLogs();
-  try {
-    const box = { machine: machine(), snapshots: [] };
-    const calls = apiMock(box);
-
-    const result = await tick({
-      ...env(createKv()),
-      TEST_FLAGS: {
-        getBooleanValue: async (key, fallback) => {
-          assert.equal(key, "INSTABOX_ALLOW_ACC");
-          assert.equal(fallback, false);
-          return true;
-        },
+function accEnv({ allowed = false, flagError = false, secret = "https://acc.example.com/tick" } = {}) {
+  return {
+    ...env(createKv()),
+    TEST_FLAGS: {
+      getBooleanValue: async (key, fallback) => {
+        assert.equal(key, "INSTABOX_ALLOW_ACC");
+        assert.equal(fallback, false);
+        if (flagError) throw new Error("flag down");
+        return allowed;
       },
-      SECRETS_STORE: { get: async () => "https://acc.example.com/tick" },
-    });
+    },
+    SECRETS_STORE: { get: async () => secret },
+  };
+}
 
-    assert.equal(result.ok, true);
-    assert.equal(calls.some((call) => call.url === "https://acc.example.com/tick" && call.method === "GET"), true);
-    assert.ok(logs.lines.includes("已发送instabox的请求"));
-  } finally {
-    logs.restore();
+test("nextDelayMs returns a fresh delay in [60s, 120s]", () => {
+  assert.equal(nextDelayMs(() => 0), 60_000);
+  assert.equal(nextDelayMs(() => 1), 120_001);
+  for (const r of [0, 0.25, 0.5, 0.75, 0.999]) {
+    const value = nextDelayMs(() => r);
+    assert.ok(value >= 60_000 && value <= 120_000, `delay ${value} out of range`);
   }
 });
 
-test("flag read failure does not fail the tick", async () => {
+test("acc cycle always GETs the secret URL, then ticks, with flag false leaving no alarm", async () => {
+  const box = { machine: machine(), snapshots: [] };
+  const calls = apiMock(box);
+  const storage = fakeStorage();
+  let tickCount = 0;
+
+  const result = await runAccCycle({
+    env: accEnv({ allowed: false }),
+    storage,
+    onTick: async (cfg) => { tickCount++; assert.ok(cfg.INSTABOX_API_KEY); },
+    random: () => 0,
+  });
+
+  assert.equal(tickCount, 1);
+  assert.equal(result.scheduled, false);
+  assert.equal(result.delayMs, null);
+  assert.equal(storage.alarm, null);
+  assert.deepEqual(storage.events.map(([kind]) => kind), ["deleteAlarm"]);
+  assert.equal(calls.some((call) => call.url === "https://acc.example.com/tick" && call.method === "GET"), true);
+});
+
+test("acc cycle with flag true schedules a fresh 60-120s alarm", async () => {
   const box = { machine: machine(), snapshots: [] };
   apiMock(box);
+  const storage = fakeStorage();
+
+  const result = await runAccCycle({
+    env: accEnv({ allowed: true }),
+    storage,
+    onTick: async () => {},
+    random: () => 0.5,
+  });
+
+  assert.equal(result.scheduled, true);
+  assert.equal(result.delayMs, 90_000);
+  assert.ok(storage.alarm >= Date.now() + 90_000 - 1000);
+  assert.deepEqual(storage.events.map(([kind]) => kind), ["deleteAlarm", "setAlarm"]);
+});
+
+test("acc cycle with tick throwing still schedules and does not reject", async () => {
+  const box = { machine: machine(), snapshots: [] };
+  apiMock(box);
+  const storage = fakeStorage();
+
+  const result = await runAccCycle({
+    env: accEnv({ allowed: true }),
+    storage,
+    onTick: async () => { throw new Error("tick boom"); },
+    random: () => 0,
+  });
+
+  assert.equal(result.scheduled, true);
+  assert.equal(storage.alarm !== null, true);
+});
+
+test("acc cycle with flag read failure stops scheduling", async () => {
+  const box = { machine: machine(), snapshots: [] };
+  apiMock(box);
+  const storage = fakeStorage();
+
+  const result = await runAccCycle({
+    env: accEnv({ flagError: true }),
+    storage,
+    onTick: async () => {},
+    random: () => 0,
+  });
+
+  assert.equal(result.scheduled, false);
+  assert.equal(storage.alarm, null);
+});
+
+test("tick no longer reads flag or fetches acc URL", async () => {
+  const box = { machine: machine(), snapshots: [] };
+  const calls = apiMock(box);
+  let flagRead = false;
+  let secretRead = false;
 
   const result = await tick({
     ...env(createKv()),
-    TEST_FLAGS: { getBooleanValue: async () => { throw new Error("flag down"); } },
+    TEST_FLAGS: { getBooleanValue: async () => { flagRead = true; return true; } },
+    SECRETS_STORE: { get: async () => { secretRead = true; return "https://acc.example.com/tick"; } },
   });
 
   assert.equal(result.ok, true);
+  assert.equal(flagRead, false);
+  assert.equal(secretRead, false);
+  assert.equal(calls.some((call) => call.url === "https://acc.example.com/tick"), false);
+});
+
+test("acc route verifies signature before forwarding to the scheduler", async () => {
+  const wx = wxReplyMock({ valid: false });
+  const box = { machine: machine(), snapshots: [] };
+  apiMock(box);
+
+  const response = await worker.fetch(
+    new Request("https://example.com/instabox/acc", {
+      method: "POST",
+      headers: { "X-Sign-Timestamp": "1700000000000", "X-Signature": "sig" },
+    }),
+    { ...env(createKv()), CRON_SECRET: "secret", WX_REPLY: wx },
+  );
+
+  assert.equal(response.status, 401);
 });

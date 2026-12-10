@@ -25,5 +25,14 @@ binding = "SECRETS_STORE"
 store_id = "dedc32a4f71e41568b4730abb2676097"
 secret_name = "INSTABOX-PUBLICE"
 
+# 单例 Durable Object：POST /instabox/acc 触发，按 flag 用 alarm 循环执行 tick
+[[durable_objects.bindings]]
+name = "TICK_SCHEDULER"
+class_name = "TickScheduler"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["TickScheduler"]
+
 [observability]
 enabled = true

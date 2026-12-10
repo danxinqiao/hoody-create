@@ -1,7 +1,7 @@
 #AOCI-ROOT-MANIFEST: 1
 #Format-Version: cognition-volumes/v1
 #Locale: en-US
-#Project: Cloudflare Worker observing one Instabox machine: signed tick and resume endpoints, ka-* snapshot rotation near the max-run limit, wx-push state notifications, and minimal KV transition state.
-#Global-Invariants: All endpoints require a wx-reply signature verified through the WX_REPLY binding; max-run recovery uses /resume, never /wake, and is refused while cooling; the worker never renews leases, drains, wakes idle machines or starts machines; KV holds only lastCooldownUntil, pendingResume and wakeableNotified; no cron trigger, worker-cron calls tick every 15 minutes.
+#Project: Cloudflare Worker observing one Instabox machine: signed tick, resume and acc endpoints, a TickScheduler Durable Object that loops tick via flag-gated 60-120s alarms, ka-* snapshot rotation near the max-run limit, wx-push state notifications, and minimal KV transition state.
+#Global-Invariants: All endpoints require a wx-reply signature verified through the WX_REPLY binding; POST /instabox/acc forwards to a singleton DO that always GETs the acc URL, runs tick, then sets or cancels a single alarm based on INSTABOX_ALLOW_ACC; tick is pure observation with no acc GET or flag gate; alarm/tick errors are logged and never thrown; max-run recovery uses /resume, never /wake, and is refused while cooling; the worker never renews leases, drains, wakes idle machines or starts machines; KV holds only lastCooldownUntil, pendingResume and wakeableNotified; no cron trigger, worker-cron calls /instabox/acc.
 #Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
 #Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

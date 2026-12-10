@@ -453,20 +453,8 @@ function tickResult(runtime, snapshot, notifications) {
   };
 }
 
-async function requestInstaboxIfAllowed(env) {
-  let allowed = false;
-  try {
-    allowed = (await env.TEST_FLAGS?.getBooleanValue("INSTABOX_ALLOW_ACC", false)) ?? false;
-  } catch (err) {
-    console.error("[acc] flag read failed:", err);
-    return;
-  }
-
-  if (!allowed) {
-    console.log("不需要发送instabox的请求");
-    return;
-  }
-
+/** Get the INSTABOX-PUBLICE URL from Secrets Store and issue an unconditional GET. */
+export async function requestAccUrl(env) {
   try {
     const url = await env.SECRETS_STORE?.get();
     if (!url) throw new Error("missing secret INSTABOX-PUBLICE");
@@ -478,8 +466,6 @@ async function requestInstaboxIfAllowed(env) {
 }
 
 export async function tick(env) {
-  await requestInstaboxIfAllowed(env);
-
   const c = cfg(env);
   const error = configError(c);
   if (error) return { ok: false, error };

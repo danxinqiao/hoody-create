@@ -35,9 +35,25 @@ Cloudflare Worker：每 15 分钟观测一台 Instabox 机器，在临近单次�
 - 需要 `INSTABOX_API_KEY` 具备 `machines:write` scope。
 - 所有推送标题固定为 `instabox机器状态`，只改内容。
 
+## 按需调度接口 `POST /instabox/acc`
+
+由 `worker-cron` 调用，复用 wx-reply 签名校验。每次调用都会把请求转发给单例 Durable Object（`TickScheduler`，`idFromName("singleton")`），在 DO 内串行执行：
+
+1. 从 `SECRETS_STORE` 读取 `INSTABOX-PUBLICE` 地址并 `GET` 一次（失败只记日志，不阻断）。
+2. 立即执行一次完整的 `tick` 观测逻辑（与 `POST /instabox/tick` 相同）。
+3. 读取 Flagship 开关 `INSTABOX_ALLOW_ACC`（默认 `false`；读取失败按 `false` 处理）：
+   - `true` → 清除已有 alarm，设置一个新的 alarm，延迟为每次随机的 60~120 秒。
+   - `false` → 清除已有 alarm，不再排程。
+
+alarm 触发时重复第 1~3 步：先跑 `tick`，再按开关续约或取消。`tick` 抛异常只记日志、不向外抛（避免 Cloudflare 自动重试导致重复执行），异常后仍按开关决定是否续约。重复调用接口会重新执行整套流程，但始终只保留一个 alarm。
+
+返回 `{ ok: true, scheduled: boolean, delayMs: number|null }`。`delayMs` 在 `scheduled=true` 时为本次设定的随机延迟毫秒数。
+
+> 15 分钟的 `POST /instabox/tick` 调用与 `acc` 循环互不依赖；`worker-cron` 后续会从 tick 切换到 acc 调用。
+
 ## 认证
 
-`POST /instabox/tick` 和 `POST /instabox/resume` 复用同一套 wx-reply 签名校验：
+`POST /instabox/tick`、`POST /instabox/resume` 和 `POST /instabox/acc` 复用同一套 wx-reply 签名校验：
 
 - `X-Sign-Timestamp`
 - `X-Signature`
@@ -106,6 +122,7 @@ wakeableNotified
 | `INSTABOX_MACHINE_ID` | 单台机器 ID |
 | `CRON_SECRET` | 申请签名和推送时使用 |
 | `WX_REPLY_URL` | 仅用于入站 `/verify` 的 URL 兜底；通知只走 `WX_REPLY` binding |
+| `INSTABOX_ALLOW_ACC` | 布尔开关：`POST /instabox/acc` 触发后是否用 alarm 循环执行 tick（默认 `false`） |
 
 以下常量写死在 `src/instabox.js`：
 
@@ -192,3 +209,4 @@ npm test
 - 冷却结束后可唤醒通知只推一次、不自动唤起
 - 唤醒接口：签名校验、恢复、已在运行、冷却中拒绝、各推送文案
 - KV/配置缺失报错
+- acc 调度：flag 关闭/打开、alarm 续约/取消、tick 异常不阻断、flag 读取失败停循环、tick 不再请求 acc
